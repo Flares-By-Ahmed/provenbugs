@@ -88,7 +88,7 @@ No AI judges another AI. Every score comes from running tests, so the same answe
 
 You need Python 3.11 or later, [Docker](https://docs.docker.com/get-docker/), and [Ollama](https://ollama.com).
 
-**Review your own changes.** This compares the current state of a repository with its `main` branch:
+**Review your own changes.** This compares the current state of a repository with the branch that `origin/HEAD` points to, or else `main` or `master`; name another one with `--base`:
 
 ```bash
 pip install git+https://github.com/Reeju2019/provenbugs

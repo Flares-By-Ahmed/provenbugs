@@ -116,6 +116,84 @@ def test_an_unknown_base_is_an_error(folder, capsys):
     assert "x" in capsys.readouterr().err
 
 
+def review_silently(folder, *more):
+    return cli.main(["--no-sandbox", "review", "silent", "--repo", str(folder), *more])
+
+
+@pytest.mark.parametrize(
+    ("commands", "base"),
+    [
+        ([], "main"),
+        (["branch -m main master"], "master"),
+        (["branch master"], "main"),
+        (
+            [
+                "update-ref refs/remotes/origin/develop main",
+                "symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/develop",
+            ],
+            "origin/develop",
+        ),
+        # The branch that `origin/HEAD` pointed to was removed.
+        (["symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/gone"], "main"),
+        (["switch -q main"], "main"),
+        (["switch -q --detach"], "main"),
+    ],
+)
+def test_the_base_is_found(folder, git, commands, base):
+    for command in commands:
+        git(*command.split())
+    assert repo.default_base(folder) == base
+
+
+def test_a_clone_with_only_origin_main(folder, tmp_path_factory):
+    clone = tmp_path_factory.mktemp("clone")
+    subprocess.run(["git", "clone", "-q", "-b", "topic", folder, clone], check=True)
+    subprocess.run(["git", "-C", clone, "remote", "set-head", "origin", "main"], check=True)
+    assert repo.default_base(clone) == "origin/main"
+    (change,), _ = repo.changes(clone, repo.default_base(clone))
+    assert change.file == "src/maths/half.py"
+
+
+def test_review_without_base_compares_with_master(folder, git, capsys):
+    git("rm", "-qf", "long.py")
+    git("branch", "-m", "main", "master")
+    assert review_silently(folder) == 0
+    assert "Files reviewed: 1. Findings: 0." in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "command", [["switch", "-q", "main"], ["switch", "-q", "--detach", "main"]]
+)
+def test_nothing_to_review_names_the_base(folder, git, capsys, command):
+    git(*command)
+    assert review_silently(folder) == 0
+    assert capsys.readouterr().out == "No Python file has changed since main.\n"
+
+
+def test_a_given_base_is_used_as_it_is(folder, capsys):
+    assert review_silently(folder, "--base", "topic") == 0
+    assert capsys.readouterr().out == "No Python file has changed since topic.\n"
+
+
+@pytest.mark.parametrize(
+    "commands",
+    [
+        ["branch -m main trunk"],
+        ["switch -q --detach", "branch -qD main topic"],
+    ],
+)
+def test_without_a_branch_to_compare_with_base_is_needed(folder, git, capsys, commands):
+    for command in commands:
+        git(*command.split())
+    assert review_silently(folder) == 2
+    assert capsys.readouterr().err == "provenbugs: no branch to compare with, use --base\n"
+
+
+def test_outside_a_repository_git_says_why(tmp_path, capsys):
+    assert review_silently(tmp_path) == 2
+    assert "not a git repository" in capsys.readouterr().err
+
+
 START = "from maths.half import half\nassert half(5) == "
 
 
