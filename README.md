@@ -114,6 +114,8 @@ Most files took between one and a half and five minutes on GitHub's computers, w
 
 It ends with 0 if there is nothing to say, 1 if there are findings, and 2 if a file could not be reviewed. The tests run in a container that has only Python and pytest. If your code needs other packages, name an image that has them, and pytest, with `--image`.
 
+If the test of a finding also fails a check on your code as it was before the change, `review` says so: the bug may be old, or the test may expect the wrong thing. The finding still counts.
+
 **Run the benchmark.** Without a graphics card, one model needs between half an hour and a night:
 
 ```bash

@@ -3,6 +3,7 @@
 import argparse
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 from threading import TIMEOUT_MAX
 from urllib.error import HTTPError
@@ -12,7 +13,7 @@ from .report import report
 from .runs import current, read, run
 from .sandbox import IMAGE, Docker, Process, SandboxError
 from .site import site
-from .tasks import Task, load
+from .tasks import Change, Task, load
 
 SAID = {
     "assert": "fails",
@@ -80,6 +81,8 @@ def review(folder: Path, base: str, reviewer, box, show_all: bool) -> int:
                 continue
             shown += 1
             print(f"{change.file}:{finding['line']}: {finding['problem']}")
+            if result.outcome == "assert":
+                _say_if_old(change, finding["proof"], box)
             reason = result.detail.partition("\n")[0]
             print(f"  Its test {SAID[result.outcome]}{f' ({reason})' if reason else ''}:")
             print("".join(f"    {line}\n" for line in finding["proof"].splitlines()))
@@ -92,6 +95,18 @@ def review(folder: Path, base: str, reviewer, box, show_all: bool) -> int:
     if any("imported" in reason for reason in left_out):
         print("Use --image with a Docker image that has pytest and the packages of your project.")
     return 2 if left_out else 1 if shown else 0
+
+
+def _say_if_old(change: Change, proof: str, box) -> None:
+    """Say so if a failed check of the test also fails on the code from before the change."""
+    # A new file has no version before.
+    if not change.before:
+        return
+    old = box.run(replace(change, files=change.before_files), proof)
+    if old.outcome == "assert":
+        # The values show whether it fails there for the same reason.
+        reason = old.detail.partition("\n")[0]
+        print(f"  This test also fails without your change ({reason}).")
 
 
 def _select_tasks(tasks: list[Task], names: list[str]) -> list[Task]:
