@@ -3,6 +3,7 @@
 import tomllib
 from dataclasses import dataclass
 from difflib import SequenceMatcher, unified_diff
+from keyword import iskeyword
 from pathlib import Path, PurePosixPath
 
 VERSIONS = ("bad", "good")
@@ -25,8 +26,31 @@ class Change:
     @property
     def module(self) -> str:
         """Return the name for `import`, such as shop.price for src/shop/price.py."""
-        path = PurePosixPath(self.file).relative_to(self.root).with_suffix("")
-        return ".".join(path.parts[:-1] if path.name == "__init__" else path.parts)
+        return ".".join(name for name, _ in self._parts())
+
+    @property
+    def aliases(self) -> dict[str, str]:
+        """Return the file or folder for each name in `module` that Python does not know it by."""
+        found, names = {}, []
+        for name, path in self._parts():
+            names.append(name)
+            if name != path.stem:
+                found[".".join(names)] = str(path)
+        return found
+
+    def _parts(self) -> list[tuple[str, PurePosixPath]]:
+        """Return each part of the name for `import`, with its file or folder."""
+        inside = PurePosixPath(self.file).relative_to(self.root).with_suffix("")
+        parts = inside.parts[:-1] if inside.name == "__init__" else inside.parts
+        taken = {part.removesuffix(".py") for file in self.files for part in file.split("/")}
+        found, path = [], PurePosixPath(self.root)
+        for part in parts:
+            path /= part
+            found.append((_python_name(part, taken), path))
+        # The last part is the file itself, unless it stands for its folder.
+        if found and inside.name != "__init__":
+            found[-1] = (found[-1][0], PurePosixPath(self.file))
+        return found
 
     @property
     def diff(self) -> str:
@@ -65,6 +89,18 @@ class Task:
         code = _lines(self.bad)
         # An empty line, or an import that is missing or different, is never the bug itself.
         return {n for n in lines if code[n - 1] and not code[n - 1].startswith(("import", "from"))}
+
+
+def _python_name(part: str, taken: set[str]) -> str:
+    """Return a name that `import` accepts, such as _0001_initial for 0001_initial."""
+    if part.isidentifier() and not iskeyword(part):
+        return part
+    name = "".join(c if f"_{c}".isidentifier() else "_" for c in part)
+    if not name[:1].isidentifier():
+        name = f"_{name}"
+    while iskeyword(name) or name in taken:
+        name += "_"
+    return name
 
 
 def _lines(text: str) -> list[str]:

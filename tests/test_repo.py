@@ -81,11 +81,18 @@ def test_moved_new_and_odd_files_are_found(folder, git):
         ("lib/src/app.py", ["lib/src/__init__.py"], "src.app"),
         ("src/shop/tax.py", ["src/__init__.py", "src/shop/__init__.py"], "src.shop.tax"),
         ("scripts/run.py", [], "scripts.run"),
+        # A part that is not a Python name gets one, and an unused one.
+        ("load-data.py", [], "load_data"),
+        ("app/migrations/0001_initial.py", [], "app.migrations._0001_initial"),
+        ("my-pkg/v1.2.py", ["my-pkg/__init__.py"], "my_pkg.v1_2"),
+        (".ci/class.py", [], "_ci.class_"),
+        ("load-data.py", ["load_data.py", "src/load_data_/x.py"], "load_data__"),
+        ("src/load-data/__init__.py", ["src/load-data/__init__.py"], "load_data"),
     ],
 )
 def test_the_name_for_import(name, files, module):
     root = repo._root(name, dict.fromkeys([name, *files], b""))
-    assert Change("", "", name, "", "", {}, root).module == module
+    assert Change("", "", name, "", "", dict.fromkeys([name, *files], b""), root).module == module
 
 
 @pytest.mark.parametrize(
@@ -216,3 +223,40 @@ def test_silence_means_that_everything_was_reviewed(folder, git, capsys):
     assert cli.main(command) == 2
     git("rm", "-qf", "long.py")
     assert cli.main(command) == 0
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        {"load-data.py": "X = 1\n"},
+        # A relative import needs the package, also when its folder has such a name.
+        {"my-pkg/__init__.py": "", "my-pkg/b.py": "X = 1\n", "my-pkg/a-b.py": "from .b import X\n"},
+        {"load-data/main.py": "X = 1\n"},
+        {"app/migrations/__init__.py": "", "app/migrations/0001_initial.py": "X = 1\n"},
+        {"src/my-pkg/__init__.py": "X = 1\n"},
+        # The real module of that name stays what it was.
+        {"load_data.py": "Y = 2\n", "load-data.py": "import load_data\nX = load_data.Y - 1\n"},
+    ],
+)
+def test_a_file_whose_name_is_not_a_python_name_can_be_imported(files):
+    name, text = list(files.items())[-1]
+    data = {path: content.encode() for path, content in files.items()}
+    change = Change("", "", name, "", text, data, repo._root(name, data))
+    package, _, last = change.module.rpartition(".")
+    line = f"from {package} import {last} as m" if package else f"import {last} as m"
+    proof = (
+        f"{line}\nassert m.X == 1\nassert m.__name__ == {change.module!r}\n"
+        f"assert open(m.__file__).read() == {files[name]!r}"
+    )
+    assert sandbox.Process().run(change, proof) == ("pass", "")
+
+
+@pytest.mark.parametrize(("code", "status"), [("x = 1\n", 0), ("import no_such_package\n", 2)])
+def test_review_of_a_file_with_a_dash(tmp_path, git, capsys, code, status):
+    git("commit", "-qm", "Start", "--allow-empty")
+    write(tmp_path, {"load-data.py": code})
+    assert cli.main(["--no-sandbox", "review", "silent", "--repo", str(tmp_path)]) == status
+    text = capsys.readouterr().out
+    assert f"Files reviewed: {int(not status)}." in text
+    # A missing package is still a reason to name another image.
+    assert ("--image" in text) == bool(status)
