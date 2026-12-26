@@ -5,6 +5,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import TIMEOUT_MAX
+from unicodedata import category
 from urllib.error import HTTPError
 
 from . import repo, reviewers
@@ -42,6 +43,12 @@ def check(tasks: list[Task], box) -> int:
     return 1 if wrong else 0
 
 
+def one_line(text: str) -> str:
+    """Return the text in one line, without the characters that a terminal takes as commands."""
+    text = " ".join(text.splitlines())
+    return "".join("\N{REPLACEMENT CHARACTER}" if category(c) == "Cc" else c for c in text)
+
+
 def review(folder: Path, base: str, reviewer, box, show_all: bool) -> int:
     """Review the changes in a repository.
 
@@ -55,7 +62,8 @@ def review(folder: Path, base: str, reviewer, box, show_all: bool) -> int:
         if loads.outcome != "pass":
             left_out.append(f"{change.file}: cannot be imported in the sandbox ({loads.detail})")
             continue
-        print(f"Reviewing {change.file} ...", file=sys.stderr, flush=True)
+        file = one_line(change.file)
+        print(f"Reviewing {file} ...", file=sys.stderr, flush=True)
         try:
             answer = reviewer.review(change, False, box)
         except HTTPError as error:
@@ -79,16 +87,18 @@ def review(folder: Path, base: str, reviewer, box, show_all: bool) -> int:
                 hidden += 1
                 continue
             shown += 1
-            print(f"{change.file}:{finding['line']}: {finding['problem']}")
-            reason = result.detail.partition("\n")[0]
+            # The model wrote this, and can copy commands for the terminal from the code it reviews.
+            print(f"{file}:{finding['line']}: {one_line(finding['problem'])}")
+            reason = one_line(result.detail.partition("\n")[0])
             print(f"  Its test {SAID[result.outcome]}{f' ({reason})' if reason else ''}:")
-            print("".join(f"    {line}\n" for line in finding["proof"].splitlines()))
+            proof = finding["proof"].expandtabs(4).splitlines()
+            print("".join(f"    {one_line(line)}\n" for line in proof))
     if shown:
         print("A failing test can also expect the wrong thing. Read it before you change the code.")
     print(f"Files reviewed: {reviewed}. Findings: {shown}.", end="")
     print(f" Hidden, because their own test does not fail: {hidden}." if hidden else "")
     for reason in left_out:
-        print(f"Not reviewed: {reason}")
+        print(f"Not reviewed: {one_line(reason)}")
     if any("imported" in reason for reason in left_out):
         print("Use --image with a Docker image that has pytest and the packages of your project.")
     return 2 if left_out else 1 if shown else 0
