@@ -1,4 +1,5 @@
 import subprocess
+from pathlib import Path
 from urllib.error import HTTPError, URLError
 
 import pytest
@@ -216,3 +217,56 @@ def test_silence_means_that_everything_was_reviewed(folder, git, capsys):
     assert cli.main(command) == 2
     git("rm", "-qf", "long.py")
     assert cli.main(command) == 0
+
+
+@pytest.mark.parametrize("selection", ["src/maths/half.py", "src", "src/maths", "."])
+def test_selected_paths_keep_repository_files(folder, monkeypatch, selection):
+    monkeypatch.chdir(folder)
+    found, left_out = repo.changes(folder, "main", [Path(selection)])
+    assert [c.file for c in found] == ["src/maths/half.py"]
+    assert found[0].files["notes.txt"] == b"Hi"
+    assert "long.py" in found[0].files
+    assert left_out == (["long.py: too long for the model"] if selection == "." else [])
+
+
+def test_multiple_paths_and_overlapping_folders(folder, monkeypatch):
+    monkeypatch.chdir(folder)
+    write(folder, {"src/other.py": "x = 1\n", "unselected.py": "x = 2\n"})
+    found, left_out = repo.changes(folder, "main", [Path("src"), Path("src/maths/half.py")])
+    assert [c.file for c in found] == ["src/maths/half.py", "src/other.py"]
+    assert "unselected.py" in found[0].files
+    assert left_out == []
+
+
+def test_selected_paths_from_subfolder(folder, monkeypatch):
+    monkeypatch.chdir(folder / "src")
+    (change,), left_out = repo.changes(Path("."), "main", [Path("maths") / "half.py"])
+    assert change.file == "src/maths/half.py"
+    assert left_out == []
+
+
+@pytest.mark.parametrize("name", ["missing.py", "notes.txt"])
+def test_invalid_selection_is_a_cli_error(folder, monkeypatch, capsys, name):
+    monkeypatch.chdir(folder)
+    assert cli.main(["--no-sandbox", "review", "silent", name]) == 2
+    captured = capsys.readouterr()
+    assert name in captured.err
+    assert "Files reviewed: 0" not in captured.out
+
+
+def test_cli_selects_paths_from_subfolder(folder, monkeypatch, capsys):
+    monkeypatch.chdir(folder / "src")
+    assert cli.main(["--no-sandbox", "review", "silent", str(Path("maths") / "half.py")]) == 0
+    assert "Files reviewed: 1" in capsys.readouterr().out
+
+
+def test_unchanged_python_file_is_reported(folder, monkeypatch):
+    monkeypatch.chdir(folder)
+    with pytest.raises(ValueError, match="no changed Python source files"):
+        repo.changes(folder, "HEAD", [Path("src/maths/half.py")])
+
+
+def test_selection_outside_repository_is_reported(folder, monkeypatch):
+    monkeypatch.chdir(folder)
+    with pytest.raises(ValueError, match="outside the repository"):
+        repo.changes(folder, "main", [Path("..")])

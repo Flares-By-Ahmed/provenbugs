@@ -42,12 +42,14 @@ def check(tasks: list[Task], box) -> int:
     return 1 if wrong else 0
 
 
-def review(folder: Path, base: str, reviewer, box, show_all: bool) -> int:
+def review(
+    folder: Path, base: str, reviewer, box, show_all: bool, paths: list[Path] | None = None
+) -> int:
     """Review the changes in a repository.
 
     Return 0 if there is nothing to say, 1 if there are findings, and 2 if a file was not reviewed.
     """
-    changes, left_out = repo.changes(folder, base)
+    changes, left_out = repo.changes(folder, base, paths)
     shown = hidden = reviewed = 0
     for change in changes:
         # If the code does not even load, every test fails and none of them means anything.
@@ -120,7 +122,7 @@ def main(arguments: list[str] | None = None) -> int:
         if options.command == "review":
             reviewer = reviewers.create(options.reviewer, options.style, minutes=options.timeout)
             box = Process() if options.no_sandbox else Docker(options.image)
-            return review(options.repo, options.base, reviewer, box, options.all)
+            return review(options.repo, options.base, reviewer, box, options.all, options.paths)
         if options.only is not None and options.only < 1:
             raise ValueError(f"--only must be positive, got {options.only}")
         tasks = load(options.tasks)
@@ -212,6 +214,9 @@ def _parser() -> argparse.ArgumentParser:
 
     own = commands.add_parser("review", help="review the changes in your own repository")
     own.add_argument("reviewer", help="ollama:<model>")
+    own.add_argument(
+        "paths", nargs="*", type=Path, help="files or folders relative to the current folder"
+    )
     own.add_argument("--repo", type=Path, default=Path("."), help="folder of the repository")
     own.add_argument("--base", default="main", help="branch or commit to compare with")
     # The way that proved most bugs in the benchmark, see results/REPORT.md.
