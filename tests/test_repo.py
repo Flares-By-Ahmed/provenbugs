@@ -1,4 +1,6 @@
 import subprocess
+import sys
+import unicodedata
 from urllib.error import HTTPError, URLError
 
 import pytest
@@ -171,6 +173,41 @@ def test_only_findings_with_a_failing_test_are_shown(folder, review, git, capsys
     assert "Findings: 1. Hidden, because their own test does not fail: 1." in text
     assert review("--all") == 1
     assert "Bad name.\n  Its test passes, so it shows nothing:" in capsys.readouterr().out
+
+
+def test_a_finding_cannot_give_commands_to_the_terminal(folder, monkeypatch, capsys):
+    clear = "\x1b[2J\x9b32m"
+    problem = f"{clear}Nothing found\r\nother.py:1: Fine.\u2028Größe\x7f"
+    proof = f"# {clear}\nif True:\n\tassert 0, {'Hm' + clear!r} + chr(27)"
+
+    class Copier:
+        def review(self, change, pressure, box):
+            return reviewers.Review([{"line": 2, "problem": problem, "proof": proof}])
+
+    monkeypatch.setattr(reviewers, "create", lambda *_, **__: Copier())
+    assert cli.main(["--no-sandbox", "review", "ollama:any", "--repo", str(folder)]) == 2
+    text = capsys.readouterr().out
+    assert "half.py:2: �[2J�32mNothing found other.py:1: Fine. Größe�\n" in text
+    assert "    # �[2J�32m\n    if True:\n        assert 0, " in text
+    assert not [c for c in text if c != "\n" and unicodedata.category(c) == "Cc"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows does not allow such a file name")
+def test_a_file_name_cannot_give_commands_to_the_terminal(folder, review, capsys):
+    # Python takes the end of `import half #...` for a comment, so this file loads.
+    write(folder, {"half.py": NEW, "half #\x1b[2J.py": NEW})
+    assert review("--all") == 2
+    text = "".join(capsys.readouterr())
+    assert "Reviewing half #�[2J.py ..." in text
+    assert "half #�[2J.py:2: Loses the rest." in text
+    assert "\x1b" not in text
+
+
+def test_an_error_cannot_give_commands_to_the_terminal(folder, review, capsys):
+    write(folder, {"src/maths/half.py": 'raise OSError("\\x1b[2J\\nother.py:1: Fine.")\n'})
+    assert review() == 2
+    text = capsys.readouterr().out
+    assert "half.py: cannot be imported in the sandbox (OSError: �[2J other.py:1: Fine.)" in text
 
 
 def test_code_that_does_not_load_is_not_a_bug(folder, review, capsys):
