@@ -84,6 +84,23 @@ def test_the_first_line_alone_can_fill_the_message_budget(tmp_path, git, size):
     assert change.description == ""
 
 
+def test_the_files_from_before_the_change(folder, git):
+    write(folder, {"big.bin": b"x" * (repo.MAX_FILE + 1)})
+    git("add", "big.bin")
+    git("commit", "-qm", "Add data")
+    git("switch", "-q", "main")
+    git("merge", "-q", "topic")
+    git("switch", "-qc", "next")
+    git("rm", "-q", "big.bin", "notes.txt")
+    git("mv", "src/maths/half.py", "src/maths/part.py")
+    write(folder, {"new.py": "x = 1\n", "test_half.py": "x = 2\n"})
+    (new, part), _ = repo.changes(folder, "main")
+    assert new.before == part.before == ""
+    assert sorted(new.before_files) == ["long.py", "notes.txt", "src/maths/half.py", "test_half.py"]
+    assert new.before_files["test_half.py"] == b""
+    assert new.before_files["src/maths/half.py"] == NEW.encode()
+
+
 def test_moved_new_and_odd_files_are_found(folder, git):
     git("mv", "src/maths/half.py", "src/maths/part.py")
     write(folder, {"new file.py": "x = 1\n", "old.py": "# Größe\nx = 2\n".encode("latin-1")})
@@ -215,6 +232,87 @@ def test_an_error_cannot_give_commands_to_the_terminal(folder, review, capsys):
     assert review() == 2
     text = capsys.readouterr().out
     assert "half.py: cannot be imported in the sandbox (OSError: �[2J other.py:1: Fine.)" in text
+
+
+HALF = "def half(n):\n    return n // 2\n"
+ADDED = HALF + "\n\ndef double(n):\n    return n * 2\n"
+CALL = "from maths import half\nassert half(5) == 2.5"
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "proof", "note"),
+    [
+        # The bug was there before.
+        ({"maths.py": HALF}, {"maths.py": ADDED}, CALL, "(assert 2 == 2.5)"),
+        # It can fail there for another reason, so the reason is named.
+        (
+            {"maths.py": HALF},
+            {"maths.py": "def half(n):\n    return n % 2\n"},
+            CALL,
+            "(assert 2 == 2.5)",
+        ),
+        # The change brings the bug in.
+        ({"maths.py": HALF.replace("//", "/")}, {"maths.py": HALF}, CALL, None),
+        # It brings it in through another file, which was changed or removed.
+        (
+            {"maths.py": "from n import TWO\n", "n.py": "TWO = 2\n"},
+            {"maths.py": "from n import TWO  # same\n", "n.py": "TWO = 3\n"},
+            "from maths import TWO\nassert TWO == 2",
+            None,
+        ),
+        (
+            {"maths.py": "import os\nOLD = os.path.exists('old.txt')\n", "old.txt": "x"},
+            {"maths.py": "import os\nOLD = os.path.exists('old.txt')  # same\n", "old.txt": None},
+            "from maths import OLD\nassert OLD",
+            None,
+        ),
+        # A new file has no version before.
+        ({}, {"maths.py": HALF}, CALL, None),
+        # Before, the function did not exist, or the code raised an error: a crash is not the same.
+        ({"maths.py": "x = 1\n"}, {"maths.py": HALF}, CALL, None),
+        (
+            {"maths.py": "def half(n):\n    return n / 0\n"},
+            {"maths.py": HALF},
+            CALL,
+            None,
+        ),
+        # A new error is not an old one, also if the test failed before.
+        (
+            {"maths.py": HALF},
+            {"maths.py": "def half(n):\n    return n / 0\n"},
+            CALL,
+            None,
+        ),
+    ],
+)
+def test_a_bug_from_before_is_marked(
+    tmp_path, git, monkeypatch, capsys, before, after, proof, note
+):
+    write(tmp_path, before)
+    git("add", ".")
+    git("commit", "-qm", "Start", "--allow-empty")
+    for name, text in after.items():
+        if text is None:
+            (tmp_path / name).unlink()
+        else:
+            write(tmp_path, {name: text})
+
+    class Reviewer:
+        def review(self, change, pressure, box):
+            finding = {"line": 1, "problem": "Wrong.", "proof": proof}
+            return reviewers.Review([finding] if change.file == "maths.py" else [])
+
+    monkeypatch.setattr(reviewers, "create", lambda *_, **__: Reviewer())
+    command = ["--no-sandbox", "review", "ollama:any", "--repo", str(tmp_path), "--base", "main"]
+    # A marked finding is still a finding.
+    assert cli.main(command) == 1
+    text = capsys.readouterr().out
+    assert "maths.py:1: Wrong." in text
+    marked = "This test also fails without your change"
+    if note:
+        assert f"{marked} {note}." in text
+    else:
+        assert marked not in text
 
 
 def test_code_that_does_not_load_is_not_a_bug(folder, review, capsys):

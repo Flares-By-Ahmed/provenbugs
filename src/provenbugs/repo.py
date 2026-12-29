@@ -23,6 +23,7 @@ def changes(folder: Path, base: str) -> tuple[list[Change], list[str]]:
     start = _git(folder, "merge-base", base, "HEAD").strip()
     names = _names(folder, "ls-files", "--cached", "--others", "--exclude-standard")
     files = _read(folder, names)
+    before_files = _files_at(folder, start, files)
     message = _git(folder, "log", "--reverse", "--format=%B", f"{start}..HEAD").strip()
     if len(message) > MAX_MESSAGE:
         message = message[: MAX_MESSAGE - 1] + "…"
@@ -40,17 +41,15 @@ def changes(folder: Path, base: str) -> tuple[list[Change], list[str]]:
             if path.is_file() and not path.is_symlink():
                 left_out.append(f"{name}: too large for the review file budget")
             continue
-        before = subprocess.run(
-            ["git", "-C", str(folder), "show", f"{start}:{name}"], capture_output=True
-        ).stdout
         change = Change(
             title=title or "Local changes",
             description=description.strip(),
             file=name,
-            before=_text(before),
+            before=_text(before_files.get(name, b"")),
             after=_text(files[name]),
             files=files,
             root=_root(name, files),
+            before_files=before_files,
         )
         if len(change.after) + len(change.diff) > MAX_LETTERS:
             left_out.append(f"{name}: too long for the model")
@@ -70,6 +69,23 @@ def _read(folder: Path, names: list[str]) -> dict[str, bytes]:
                 files[name] = path.read_bytes()
                 size += length
     return files
+
+
+def _files_at(folder: Path, start: str, files: dict[str, bytes]) -> dict[str, bytes]:
+    """Return the files as they were at `start`, from what they are now."""
+    old = dict(files)
+    added = _names(folder, "ls-files", "--others", "--exclude-standard")
+    added += _names(folder, "diff", "--name-only", "--no-renames", "--diff-filter=A", start)
+    for name in added:
+        old.pop(name, None)
+    options = ["--name-only", "--no-renames", "--diff-filter=DMT", "--ignore-submodules=all"]
+    for name in _names(folder, "diff", *options, start):
+        command = ["git", "-C", str(folder), "show", f"{start}:{name}"]
+        data = subprocess.run(command, capture_output=True, check=True).stdout
+        # A large data file stays out, as in `_read`. Python files are needed for the diff.
+        if name.endswith(".py") or len(data) <= MAX_FILE:
+            old[name] = data
+    return old
 
 
 def _root(name: str, files: dict[str, bytes]) -> str:

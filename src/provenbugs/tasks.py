@@ -1,7 +1,7 @@
 """Load the tasks. Each one is a code change in two versions: one correct, one with a bug."""
 
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from difflib import SequenceMatcher, unified_diff
 from keyword import iskeyword
 from pathlib import Path, PurePosixPath
@@ -22,6 +22,8 @@ class Change:
     files: dict[str, bytes]
     # The folder from which Python imports, such as "src".
     root: str = "."
+    # The same files as they were before the whole change. Only a change from git has them.
+    before_files: dict[str, bytes] = field(default_factory=dict)
 
     @property
     def module(self) -> str:
