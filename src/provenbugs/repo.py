@@ -1,5 +1,6 @@
 """Read the changes of your own repository from git."""
 
+import os
 import subprocess
 from pathlib import Path, PurePosixPath
 
@@ -27,7 +28,9 @@ def default_base(folder: Path) -> str:
     raise ValueError("no branch to compare with, use --base")
 
 
-def changes(folder: Path, base: str) -> tuple[list[Change], list[str]]:
+def changes(
+    folder: Path, base: str, paths: list[Path] | None = None
+) -> tuple[list[Change], list[str]]:
     """Return every changed Python file since `base`, and those that were left out and why.
 
     This includes changes that are not committed yet and new files that git does not know.
@@ -46,7 +49,25 @@ def changes(folder: Path, base: str) -> tuple[list[Change], list[str]]:
     changed = _names(folder, "diff", "--name-only", "--no-renames", "--diff-filter=AM", start)
     changed += _names(folder, "ls-files", "--others", "--exclude-standard")
     found, left_out = [], []
-    for name in sorted(set(changed)):
+    selected = []
+    for path in paths or []:
+        absolute = Path(os.path.abspath(path))
+        try:
+            relative = absolute.relative_to(folder).as_posix()
+        except ValueError as error:
+            raise ValueError(f"{path}: outside the repository") from error
+        if not absolute.exists():
+            raise ValueError(f"{path}: does not exist")
+        matches = {
+            name
+            for name in changed
+            if name == relative
+            or (absolute.is_dir() and (relative == "." or name.startswith(relative + "/")))
+        }
+        if not any(name.endswith(".py") and not _is_test(name) for name in matches):
+            raise ValueError(f"{path}: no changed Python source files")
+        selected.extend(matches)
+    for name in sorted(set(selected if paths else changed)):
         if not name.endswith(".py") or _is_test(name):
             continue
         if name not in files:

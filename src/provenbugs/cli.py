@@ -52,13 +52,19 @@ def one_line(text: str) -> str:
 
 
 def review(
-    folder: Path, base: str, reviewer, box, show_all: bool, save_tests: Path | None = None
+    folder: Path,
+    base: str,
+    reviewer,
+    box,
+    show_all: bool,
+    save_tests: Path | None = None,
+    paths: list[Path] | None = None,
 ) -> int:
     """Review the changes in a repository.
 
     Return 0 if there is nothing to say, 1 if there are findings, and 2 if a file was not reviewed.
     """
-    changes, left_out = repo.changes(folder, base)
+    changes, left_out = repo.changes(folder, base, paths)
     if not changes and not left_out:
         print(f"No Python file has changed since {base}.")
         return 0
@@ -178,7 +184,15 @@ def main(arguments: list[str] | None = None) -> int:
             base = options.base
             if base is None:
                 base = repo.default_base(options.repo)
-            return review(options.repo, base, reviewer, box, options.all, options.save_tests)
+            return review(
+                options.repo,
+                base,
+                reviewer,
+                box,
+                options.all,
+                options.save_tests,
+                options.paths,
+            )
         if options.only is not None and options.only < 1:
             raise ValueError(f"--only must be positive, got {options.only}")
         tasks = load(options.tasks)
@@ -271,6 +285,9 @@ def _parser() -> argparse.ArgumentParser:
 
     own = commands.add_parser("review", help="review the changes in your own repository")
     own.add_argument("reviewer", help="ollama:<model>")
+    own.add_argument(
+        "paths", nargs="*", type=Path, help="files or folders relative to the current folder"
+    )
     own.add_argument(
         "--save-tests", type=Path, metavar="DIR", help="save each shown finding as a test"
     )
