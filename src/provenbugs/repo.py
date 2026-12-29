@@ -14,6 +14,19 @@ MAX_FILE = 1_000_000
 MAX_ALL = 40_000_000
 
 
+def default_base(folder: Path) -> str:
+    """Return the branch to compare with if none is given."""
+    refs = ["refs/remotes/origin/HEAD", "refs/heads/main", "refs/heads/master"]
+    # For `origin/HEAD`, the last column is the branch that it points to.
+    fields = "--format=%(refname) %(refname:short) %(symref:short)"
+    lines = _git(folder, "for-each-ref", fields, *refs).splitlines()
+    found = {ref: name for ref, *_, name in map(str.split, lines)}
+    for ref in refs:
+        if ref in found:
+            return found[ref]
+    raise ValueError("no branch to compare with, use --base")
+
+
 def changes(folder: Path, base: str) -> tuple[list[Change], list[str]]:
     """Return every changed Python file since `base`, and those that were left out and why.
 

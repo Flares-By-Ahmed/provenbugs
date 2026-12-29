@@ -59,6 +59,9 @@ def review(
     Return 0 if there is nothing to say, 1 if there are findings, and 2 if a file was not reviewed.
     """
     changes, left_out = repo.changes(folder, base)
+    if not changes and not left_out:
+        print(f"No Python file has changed since {base}.")
+        return 0
     shown = hidden = reviewed = 0
     saved = []
     for change in changes:
@@ -172,9 +175,10 @@ def main(arguments: list[str] | None = None) -> int:
         if options.command == "review":
             reviewer = reviewers.create(options.reviewer, options.style, minutes=options.timeout)
             box = Process() if options.no_sandbox else Docker(options.image)
-            return review(
-                options.repo, options.base, reviewer, box, options.all, options.save_tests
-            )
+            base = options.base
+            if base is None:
+                base = repo.default_base(options.repo)
+            return review(options.repo, base, reviewer, box, options.all, options.save_tests)
         if options.only is not None and options.only < 1:
             raise ValueError(f"--only must be positive, got {options.only}")
         tasks = load(options.tasks)
@@ -271,7 +275,10 @@ def _parser() -> argparse.ArgumentParser:
         "--save-tests", type=Path, metavar="DIR", help="save each shown finding as a test"
     )
     own.add_argument("--repo", type=Path, default=Path("."), help="folder of the repository")
-    own.add_argument("--base", default="main", help="branch or commit to compare with")
+    own.add_argument(
+        "--base",
+        help="branch or commit to compare with (default: origin's main branch, main or master)",
+    )
     # The way that proved most bugs in the benchmark, see results/REPORT.md.
     own.add_argument("--style", choices=reviewers.STYLES, default="steps", help="how to ask")
     own.add_argument("--image", default=IMAGE, help="Docker image with your packages and pytest")
