@@ -106,7 +106,7 @@ provenbugs review ollama:qwen3.5:9b src/shop/price.py src/shop/cart.py
 provenbugs review ollama:qwen3.5:9b src/shop
 ```
 
-Paths are relative to your current folder. Tests still receive the other repository files.
+Paths are relative to your current folder, and come before other options such as `--base`. Tests still receive the other repository files.
 
 This is a finding of qwen3.5:9b in the example from above:
 

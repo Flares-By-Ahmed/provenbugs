@@ -101,7 +101,7 @@ def review(
                 hidden += 1
                 continue
             if save_tests is not None:
-                saved.append(_save_test(save_tests, change.file, finding))
+                saved.append(_save_test(save_tests, change, finding))
             shown += 1
             # The model wrote this, and can copy commands for the terminal from the code it reviews.
             print(f"{file}:{finding['line']}: {one_line(finding['problem'])}")
@@ -120,15 +120,17 @@ def review(
     if any("imported" in reason for reason in left_out):
         print("Use --image with a Docker image that has pytest and the packages of your project.")
     for path in saved:
-        print(f"Saved test: {path}")
+        print(f"Saved test: {one_line(str(path))}")
     return 2 if left_out else 1 if shown else 0
 
 
-def _save_test(folder: Path, source: str, finding: dict) -> Path:
+def _save_test(folder: Path, change: Change, finding: dict) -> Path:
     """Create a proof file without replacing an existing test, even during another review."""
     folder.mkdir(parents=True, exist_ok=True)
-    stem = f"test_{Path(source).stem}_{finding['line']}"
-    comments = "".join(f"# {line}\n" for line in finding["problem"].splitlines())
+    stem = f"test_{Path(change.file).stem}_{finding['line']}"
+    lines = finding["problem"].splitlines()
+    lines += [f"Only provenbugs knows {path} as {name}." for name, path in change.aliases.items()]
+    comments = "".join(f"# {one_line(line)}\n" for line in lines)
     proof = finding["proof"]
     number = 1
     while True:
@@ -151,7 +153,7 @@ def _say_if_old(change: Change, proof: str, box) -> None:
     old = box.run(replace(change, files=change.before_files), proof)
     if old.outcome == "assert":
         # The values show whether it fails there for the same reason.
-        reason = old.detail.partition("\n")[0]
+        reason = one_line(old.detail.partition("\n")[0])
         print(f"  This test also fails without your change ({reason}).")
 
 
@@ -286,7 +288,10 @@ def _parser() -> argparse.ArgumentParser:
     own = commands.add_parser("review", help="review the changes in your own repository")
     own.add_argument("reviewer", help="ollama:<model>")
     own.add_argument(
-        "paths", nargs="*", type=Path, help="files or folders relative to the current folder"
+        "paths",
+        nargs="*",
+        type=Path,
+        help="only these files or folders; name them before any other option",
     )
     own.add_argument(
         "--save-tests", type=Path, metavar="DIR", help="save each shown finding as a test"

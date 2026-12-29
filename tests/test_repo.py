@@ -503,14 +503,24 @@ def test_saving_tests_preserves_existing_files(folder, review, git):
 def test_saved_problem_stays_a_comment(tmp_path):
     problem = "First line\nassert False\r\nraise RuntimeError()\rLast line"
     proof = "assert True\n"
+    change = Change("", "", "paging.py", "", "", {})
     path = cli._save_test(
-        tmp_path / "found", "paging.py", {"line": 12, "problem": problem, "proof": proof}
+        tmp_path / "found", change, {"line": 12, "problem": problem, "proof": proof}
     )
     assert path.name == "test_paging_12.py"
     assert path.read_text() == (
         "# First line\n# assert False\n# raise RuntimeError()\n# Last line\nassert True\n"
     )
     compile(path.read_text(), str(path), "exec")
+
+
+def test_a_saved_test_has_no_commands_and_explains_its_import(tmp_path):
+    change = Change("", "", "load-data.py", "", "", {"load-data.py": b""})
+    finding = {"line": 1, "problem": "\x1b[2JWrong.\0", "proof": "import load_data"}
+    path = cli._save_test(tmp_path, change, finding)
+    assert path.read_text(encoding="utf-8") == (
+        "# �[2JWrong.�\n# Only provenbugs knows load-data.py as load_data.\nimport load_data\n"
+    )
 
 
 def test_no_findings_creates_no_test_directory(folder, git):
@@ -587,6 +597,14 @@ def test_multiple_paths_and_overlapping_folders(folder, monkeypatch):
     assert [c.file for c in found] == ["src/maths/half.py", "src/other.py"]
     assert "unselected.py" in found[0].files
     assert left_out == []
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows allows links only with more rights")
+def test_selected_paths_through_a_link(folder, tmp_path_factory):
+    link = tmp_path_factory.mktemp("links") / "link"
+    link.symlink_to(folder)
+    for path in [link, link / "src", link / "src/maths/half.py"]:
+        assert repo.changes(folder, "main", [path])[0][0].file == "src/maths/half.py"
 
 
 def test_selected_paths_from_subfolder(folder, monkeypatch):

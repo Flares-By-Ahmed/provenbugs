@@ -52,6 +52,9 @@ def changes(
     selected = []
     for path in paths or []:
         absolute = Path(os.path.abspath(path))
+        # Git gives the real folder, and people can come through a link.
+        linked = absolute if absolute.is_dir() else absolute.parent
+        absolute = linked.resolve() / absolute.relative_to(linked)
         try:
             relative = absolute.relative_to(folder).as_posix()
         except ValueError as error:
