@@ -17,9 +17,33 @@ from pathlib import Path
 CHILD = '''
 import asyncio, inspect, json, sys, unittest
 import pytest
+from importlib.machinery import ModuleSpec
+from importlib.util import spec_from_file_location
+from pathlib import Path
 
-code, test, result, *paths = sys.argv[1:]
+code, test, result, aliases, *paths = sys.argv[1:]
 sys.path[:0] = paths
+aliases = json.loads(aliases)
+
+
+class Aliases:
+    """Import a file or folder under its name in the prompt, if it has no Python name itself."""
+
+    def find_spec(self, name, path=None, target=None):
+        if name not in aliases:
+            return None
+        real = Path(code, aliases[name])
+        if real.is_file():
+            return spec_from_file_location(name, real)
+        init = real / "__init__.py"
+        if init.is_file():
+            return spec_from_file_location(name, init, submodule_search_locations=[str(real)])
+        spec = ModuleSpec(name, None, is_package=True)
+        spec.submodule_search_locations.append(str(real))
+        return spec
+
+
+sys.meta_path.insert(0, Aliases())
 
 
 class Watch:
@@ -107,9 +131,10 @@ def run(job, folder):
     Path(test).write_text(job["test"], encoding="utf-8", errors="replace")
     Path(test + ".ini").touch()
     paths = [str(Path(code, path)) for path in job["paths"]]
+    aliases = json.dumps(job["aliases"])
     try:
         subprocess.run(  # noqa: S603
-            [sys.executable, "-B", "-I", "-c", CHILD, code, test, result, *paths],
+            [sys.executable, "-B", "-I", "-c", CHILD, code, test, result, aliases, *paths],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,

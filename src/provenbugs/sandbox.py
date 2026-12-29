@@ -58,6 +58,7 @@ def _run(command: list[str], change: Change, test: str) -> Result:
         "paths": _paths(change),
         "test": test,
         "seconds": SECONDS,
+        "aliases": change.aliases,
     }
     with subprocess.Popen(
         command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE
